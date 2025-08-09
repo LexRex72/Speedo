@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no" />
+<title>Speedo — GPS</title>
+<style>
+  :root { --bg:#000; --fg:#fff; --muted:#9aa0a6; }
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+  .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center}
+  .num{font-size:16vw;font-weight:800;letter-spacing:1px;line-height:1;user-select:none}
+  .unit{font-size:6vw;opacity:.8}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:center}
+  button,select{font-size:18px;padding:10px 14px;border-radius:12px;border:1px solid #333;background:#111;color:#fff}
+  button:active{transform:scale(.98)}
+  .pill{font-size:14px;opacity:.8;color:var(--muted)}
+  .ok{color:#5cf27a}.bad{color:#ff7b7b}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="num" id="speed">0</div>
+  <div class="unit"><span id="unit">MPH</span></div>
+
+  <div class="row">
+    <select id="units">
+      <option value="mph" selected>MPH</option>
+      <option value="kmh">KMH</option>
+      <option value="knots">KNOTS</option>
+    </select>
+    <button id="start">Start</button>
+    <button id="stop" disabled>Stop</button>
+  </div>
+
+  <div class="pill">
+    <span id="status" class="bad">Idle</span> • 
+    Acc: <span id="acc">–</span> m • Max: <span id="max">0</span> <span id="maxu">MPH</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const speedEl = document.getElementById('speed');
+  const unitEl = document.getElementById('unit');
+  const unitsSel = document.getElementById('units');
+  const accEl = document.getElementById('acc');
+  const maxEl = document.getElementById('max');
+  const maxuEl = document.getElementById('maxu');
+  const statusEl = document.getElementById('status');
+  const startBtn = document.getElementById('start');
+  const stopBtn = document.getElementById('stop');
+
+  let watchId = null;
+  let last = null;
+  let maxSpeedMS = 0;
+  let smooth = 0;
+
+  const toUnit = {
+    mph: ms => ms * 2.23693629,
+    kmh: ms => ms * 3.6,
+    knots: ms => ms * 1.94384449
+  };
+
+  function setStatus(txt, ok=false){
+    statusEl.textContent = txt;
+    statusEl.className = ok ? 'ok' : 'bad';
+  }
+
+  function updateDisplay(ms, acc){
+    const u = unitsSel.value;
+    const v = Math.max(0, toUnit[u](ms));
+    speedEl.textContent = Math.round(v);
+    unitEl.textContent = u.toUpperCase();
+    maxuEl.textContent = u.toUpperCase();
+    accEl.textContent = acc !== null ? Math.round(acc) : '–';
+    const maxNow = Math.max(maxSpeedMS, ms);
+    if (maxNow !== maxSpeedMS) {
+      maxSpeedMS = maxNow;
+      maxEl.textContent = Math.round(toUnit[u](maxSpeedMS));
+    } else {
+      maxEl.textContent = Math.round(toUnit[u](maxSpeedMS));
+    }
+  }
+
+  function computeSpeedFrom(last, cur){
+    const d = haversine(last.coords.latitude, last.coords.longitude, cur.coords.latitude, cur.coords.longitude);
+    const dt = (cur.timestamp - last.timestamp) / 1000;
+    if (dt <= 0) return 0;
+    return d / dt; // m/s
+  }
+
+  function haversine(lat1, lon1, lat2, lon2){
+    const R = 6371000;
+    const toRad = x => x * Math.PI/180;
+    const dLat = toRad(lat2-lat1);
+    const dLon = toRad(lon2-lon1);
+    const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2;
+    return 2*R*Math.asin(Math.sqrt(a));
+  }
+
+  function onLoc(pos){
+    const acc = pos.coords.accuracy ?? 999;
+    if (acc > 50) { setStatus('Poor GPS ('+Math.round(acc)+' m)', false); return; }
+
+    let s = pos.coords.speed;
+    if (s == null || s < 0) { s = last ? computeSpeedFrom(last, pos) : 0; }
+
+    smooth = 0.6 * smooth + 0.4 * s;
+    if (smooth < 0.5) smooth = 0;
+
+    updateDisplay(smooth, acc);
+    setStatus('Tracking', true);
+    last = pos;
+  }
+
+  function onErr(err){ setStatus(err.message || 'Location error', false); }
+
+  startBtn.onclick = () => {
+    if (!navigator.geolocation) { setStatus('Geolocation not supported', false); return; }
+    maxSpeedMS = 0; smooth = 0; last = null;
+    updateDisplay(0, null);
+    const opts = { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 };
+    watchId = navigator.geolocation.watchPosition(onLoc, onErr, opts);
+    startBtn.disabled = true; stopBtn.disabled = false;
+    setStatus('Starting…', false);
+  };
+
+  stopBtn.onclick = () => {
+    if (watchId != null) navigator.geolocation.clearWatch(watchId);
+    watchId = null; setStatus('Idle', false);
+    startBtn.disabled = false; stopBtn.disabled = true;
+  };
+
+  unitsSel.onchange = () => updateDisplay(smooth, null);
+})();
+</script>
+</body>
+</html>
